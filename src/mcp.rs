@@ -11,6 +11,7 @@
 //! is where its dry run, its confirmation and its limits are in front of the
 //! person who owns that wallet.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use desktop_kit::mcp::Server;
@@ -22,6 +23,7 @@ use spread_core::scanner::{ScanSnapshot, NEW_WITHIN_DAYS};
 use spread_core::trade::TradeConfig;
 use spread_core::{EngineConfig, MarketCmd, MarketSnapshot};
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
 
 use crate::licence::{self, StatusExt};
 
@@ -77,6 +79,40 @@ pub fn serve() {
         }
     };
     runtime.block_on(async {
+        // Every Claude session spawns its own server and most never call a
+        // tool, or call it once and then sit open for days. So the feeds
+        // start on the first call and stop after `idle()` without one:
+        // otherwise each session holds a dozen exchange sockets open and
+        // polls them for as long as it lives.
+        let state = Arc::new(Mutex::new(State {
+            feeds: None,
+            in_flight: 0,
+            last_used: Instant::now(),
+        }));
+        tokio::spawn(reap(state.clone(), idle()));
+        let state = &state;
+        SERVER
+            .serve_async(|c| async move {
+                let (live, _busy) = Busy::enter(state);
+                call(&live, &c.name, &c.args).await
+            })
+            .await;
+    });
+    // The feeds' sockets don't need a graceful goodbye.
+    runtime.shutdown_background();
+}
+
+/// The market and the scanner while they run, and the tasks to stop them by.
+struct Feeds {
+    live: Arc<Live>,
+    market: JoinHandle<()>,
+    scanner: JoinHandle<()>,
+}
+
+impl Feeds {
+    /// Starts the market and the scanner (`WARM_UP` and `SCAN_WAIT` cover the
+    /// first call's wait for quotes).
+    fn start() -> Feeds {
         let (trade_cfg, _notices) = TradeConfig::load();
         let jupiter = JupiterApi::new(trade_cfg.jupiter_api_key, trade_cfg.jupiter_rpm);
         let cfg = EngineConfig {
@@ -86,20 +122,80 @@ pub fn serve() {
         let (market_tx, market) = watch::channel(MarketSnapshot::default());
         let (scan_tx, scan) = watch::channel(ScanSnapshot::default());
         let (cmds, cmd_rx) = mpsc::channel::<MarketCmd>(16);
-        tokio::spawn(spread_core::run(cfg, jupiter, cmd_rx, market_tx));
-        tokio::spawn(spread_core::scanner::run(scan_tx));
-        let _ = cmds
-            .send(MarketCmd::SetLimit(licence::current().asset_limit()))
-            .await;
-        let live = Live { market, scan, cmds };
+        let market_task = tokio::spawn(spread_core::run(cfg, jupiter, cmd_rx, market_tx));
+        let scanner = tokio::spawn(spread_core::scanner::run(scan_tx));
+        // The channel is new and empty: this never waits.
+        let _ = cmds.try_send(MarketCmd::SetLimit(licence::current().asset_limit()));
+        Feeds {
+            live: Arc::new(Live { market, scan, cmds }),
+            market: market_task,
+            scanner,
+        }
+    }
 
-        let live = &live;
-        SERVER
-            .serve_async(|c| async move { call(live, &c.name, &c.args).await })
-            .await;
-    });
-    // The feeds' sockets don't need a graceful goodbye.
-    runtime.shutdown_background();
+    /// Stopping the market drops the watchlist it feeds the exchanges, and
+    /// each exchange's feed returns when it sees that, closing its socket.
+    fn stop(self) {
+        self.market.abort();
+        self.scanner.abort();
+    }
+}
+
+struct State {
+    feeds: Option<Feeds>,
+    /// Calls still running: a long `watch_secs` is not idle time.
+    in_flight: usize,
+    last_used: Instant,
+}
+
+/// Idle time after which the feeds stop, 15 minutes unless
+/// `SPREADRADAR_MCP_IDLE_SECS` says otherwise.
+fn idle() -> Duration {
+    std::env::var("SPREADRADAR_MCP_IDLE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(Duration::from_secs(15 * 60), Duration::from_secs)
+}
+
+/// One call in progress: starts the feeds if they are stopped, and holds off
+/// the reaper until the call is done.
+struct Busy<'a>(&'a Mutex<State>);
+
+impl<'a> Busy<'a> {
+    fn enter(state: &'a Mutex<State>) -> (Arc<Live>, Busy<'a>) {
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.feeds.is_none() {
+            tracing::info!("starting the market feeds");
+        }
+        let live = s.feeds.get_or_insert_with(Feeds::start).live.clone();
+        s.in_flight += 1;
+        (live, Busy(state))
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        s.in_flight -= 1;
+        s.last_used = Instant::now();
+    }
+}
+
+/// Stops the feeds once no call has come for `idle`; the next call starts them
+/// again.
+async fn reap(state: Arc<Mutex<State>>, idle: Duration) {
+    let mut tick =
+        tokio::time::interval((idle / 4).clamp(Duration::from_secs(1), Duration::from_secs(60)));
+    loop {
+        tick.tick().await;
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.in_flight == 0 && s.last_used.elapsed() >= idle {
+            if let Some(feeds) = s.feeds.take() {
+                tracing::info!("no call for {idle:?}: stopping the market feeds");
+                feeds.stop();
+            }
+        }
+    }
 }
 
 fn tools() -> Value {
@@ -156,7 +252,7 @@ fn tools() -> Value {
                 "properties": {
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Default 20." },
                     "min_score": { "type": "integer", "description": "Only tokens scored at least this." },
-                    "fresh_only": { "type": "boolean", "description": "Only tokens that appeared since this server's first scan." },
+                    "fresh_only": { "type": "boolean", "description": "Only tokens that appeared since the first scan after the feeds last started (they stop after 15 minutes without a call)." },
                 },
             },
         },

@@ -13,6 +13,18 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Each heading is dated on the day its tag was pushed.
 
+## [Unreleased]
+
+### Fixed
+
+- SpreadRadar no longer follows the market in Claude sessions that aren't
+  using it. Each session starts its own SpreadRadar server, and each one used
+  to connect to every exchange and poll it for as long as the session stayed
+  open, even if it was idle for days. Prices now start the first time a
+  session asks for them and stop after 15 minutes without a question, so the
+  first answer after a pause takes a few seconds longer, and a scan of new
+  listings starts over.
+
 ## [0.1.53] - 2026-11-24
 
 ### Changed
