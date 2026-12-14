@@ -13,6 +13,15 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Each heading is dated on the day its tag was pushed.
 
+## [Unreleased]
+
+### Changed
+
+- The MCP window now adds SpreadRadar to Cursor and Hermes too, beside ChatGPT
+  (through Codex), Claude and Claude Code, and says why Grok Bot can't reach
+  it: Grok Bot runs on a computer of its own in the cloud. VS Code is no
+  longer listed.
+
 ## [0.1.54] - 2026-12-01
 
 ### Fixed
