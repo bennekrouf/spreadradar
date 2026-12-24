@@ -19,30 +19,33 @@ Built with [Dioxus](https://dioxuslabs.com/) (Rust) · macOS · Windows · Linux
 ## Install
 
 Builds are **free for individuals** and download from
-[mayorana.ch](https://mayorana.ch/en/apps/spreadradar). Each release on GitHub
+[SpreadRadar's page](https://mayorana.ch/en/apps/spreadradar), after a free
+sign-in. Each release on GitHub
 carries a `latest.json` with the `sha256` of every artifact, so you can verify
 what you downloaded.
 
 ### macOS (Apple Silicon and Intel)
 
-Download
-[`spreadradar-macos.dmg`](https://mayorana.ch/downloads/spreadradar/latest/spreadradar-macos.dmg),
-open it, and drag **SpreadRadar** to Applications. Signed with Apple Developer
+Download `spreadradar-macos.dmg` from
+[SpreadRadar's page](https://mayorana.ch/en/apps/spreadradar), open it, and drag **SpreadRadar** to Applications. Signed with Apple Developer
 ID and notarized — opens with a normal double-click.
 
 ### Windows
 
-Download
-[`spreadradar-setup.exe`](https://mayorana.ch/downloads/spreadradar/latest/spreadradar-setup.exe)
-and run it. It installs for your user only, with no admin prompt. Signed with
+Download `spreadradar-setup.exe` from
+[SpreadRadar's page](https://mayorana.ch/en/apps/spreadradar) and run it. It installs for your user only, with no admin prompt. Signed with
 Azure Trusted Signing. Needs the Microsoft Edge WebView2 Runtime, which
 Windows 11 and up-to-date Windows 10 already have; the installer tells you if
 it is missing.
 
 ### Linux (x86_64)
 
+Download `spreadradar-linux-x86_64.tar.gz` from
+[SpreadRadar's page](https://mayorana.ch/en/apps/spreadradar), then, in the folder
+you saved it to:
+
 ```bash
-curl -L https://mayorana.ch/downloads/spreadradar/latest/spreadradar-linux-x86_64.tar.gz | tar xz
+tar xzf spreadradar-linux-x86_64.tar.gz
 cd spreadradar-linux-x86_64
 sudo ./setup-linux.sh && ./spreadradar
 ```
